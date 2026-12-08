@@ -1,5 +1,7 @@
 """Working edit, inspection cursor and file-operation transactions."""
 
+from dataclasses import replace
+
 from ..media.exchange import export_reference, load_project, save_project
 from ..conform.mapping import Timeline
 from ..conform.project import put_shot, roll_cut, update_reel, validate
@@ -46,6 +48,10 @@ class Session:
 
     def write_reel(self, reel):
         candidate = update_reel(self.project, reel)
+        self._commit(candidate, self.cursor)
+
+    def write_rescans(self, rescans):
+        candidate = validate(replace(self.project, rescans=tuple(rescans)))
         self._commit(candidate, self.cursor)
 
     def roll(self, left_id, delta):

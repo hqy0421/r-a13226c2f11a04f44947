@@ -56,7 +56,10 @@ class PairView(ttk.Frame):
     def set_picture(self, picture):
         self.picture = picture
         ref = picture.reference
-        self.identity.config(text=f"Programme {ref['program_frame']} · {ref['shot']} · {ref['reel']} film {ref['source_frame']}")
+        identity = f"Programme {ref['program_frame']} · {ref['shot']} · {ref['reel']} film {ref['source_frame']}"
+        if ref.get("rescanned"):
+            identity += f" · new scan {ref['scan_reel']} film {ref['scan_frame']}"
+        self.identity.config(text=identity)
         self.refresh()
 
     def select(self, event):

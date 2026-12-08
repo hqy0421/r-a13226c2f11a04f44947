@@ -66,14 +66,23 @@ def measurements_table(frame):
 def native_source(record):
     fields = record.get("fields")
     if not isinstance(fields, list) or not fields:
-        return f"Progressive film frame {record['source_frame']}"
+        text = f"Progressive film frame {record['source_frame']}"
+        if record.get("rescanned"):
+            text += (f" · new scan {record['scan_reel']} film {record['scan_frame']}"
+                     f" (original {record['reel']})")
+        return text
     descriptions = []
     for item in fields:
         if type(item) is not dict:
             raise ValueError("Recorded source field is invalid.")
         parity, frame, unit = item.get("parity"), item.get("frame"), item.get("unit")
         marker = " · tail fill" if item.get("synthetic") else ""
-        descriptions.append(f"{parity} rows from film {frame}, native field {unit}{marker}")
+        scan = item.get("scan_reel"), item.get("scan_frame")
+        if item.get("rescanned") and isinstance(scan[0], str) and type(scan[1]) is int:
+            source = f"new scan {scan[0]} film {scan[1]}"
+        else:
+            source = f"film {frame}"
+        descriptions.append(f"{parity} rows from {source}, native field {unit}{marker}")
     return " / ".join(descriptions)
 
 

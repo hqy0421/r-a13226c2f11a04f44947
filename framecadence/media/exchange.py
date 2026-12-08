@@ -10,7 +10,8 @@ from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from .pixels import HEADER, ppm, render
-from ..conform.project import Project, Reel, Shot, RASTER_HEIGHT, RASTER_WIDTH, rational, validate
+from ..conform.project import (Project, Reel, Rescan, Shot, RASTER_HEIGHT, RASTER_WIDTH,
+                               rational, validate)
 
 PROJECT_SCHEMA = "framecadence.project/1"
 REFERENCE_SCHEMA = "framecadence.reference/1"
@@ -21,14 +22,18 @@ def json_bytes(data):
 
 
 def encode_project(project):
-    return json_bytes({
+    record = {
         "schema": PROJECT_SCHEMA,
         "title": project.title,
         "fps": str(project.fps),
         "reels": [dict(asdict(reel), fps=str(reel.fps)) for reel in project.reels],
         "shots": [dict(asdict(shot), start=str(shot.start), speed=str(shot.speed))
                   for shot in project.shots],
-    })
+    }
+    if project.rescans:
+        # Omitted when empty so existing project identities stay unchanged.
+        record["rescans"] = [asdict(item) for item in project.rescans]
+    return json_bytes(record)
 
 
 def decode_project(data):
@@ -41,8 +46,9 @@ def decode_project(data):
                       for item in row["reels"])
         shots = tuple(Shot(**dict(item, start=rational(item["start"]),
                                   speed=rational(item["speed"]))) for item in row["shots"])
-        project = Project(row["title"], rational(row["fps"]), reels, shots)
-    except (KeyError, TypeError, UnicodeError) as error:
+        rescans = tuple(Rescan(**item) for item in row.get("rescans", ()))
+        project = Project(row["title"], rational(row["fps"]), reels, shots, rescans)
+    except (KeyError, TypeError, UnicodeError, AttributeError) as error:
         raise ValueError("Incomplete or malformed FrameCadence project.") from error
     return validate(project)
 
@@ -80,8 +86,11 @@ def make_reference(project, sample):
         "shot": sample.shot_id,
         "shot_frame": sample.local,
         "reel": sample.reel_id,
-        "source_cursor": str(sample.cursor),
         "source_frame": sample.frame,
+        "source_cursor": str(sample.cursor),
+        "scan_reel": sample.scan_reel,
+        "scan_frame": sample.scan_frame,
+        "rescanned": sample.rescanned,
         "fields": [asdict(field) for field in sample.fields],
         "image_sha256": sha256(image).hexdigest(),
     }
@@ -114,6 +123,13 @@ def read_reference(path):
         if (type(record.get("program_frame")) is not int or type(record.get("source_frame")) is not int or
                 not isinstance(record.get("reel"), str) or not isinstance(record.get("shot"), str)):
             raise ValueError("Reference record is missing its frame identity.")
+        # References written before rescan support describe their original scan only.
+        record.setdefault("scan_reel", record["reel"])
+        record.setdefault("scan_frame", record["source_frame"])
+        record.setdefault("rescanned", False)
+        if (not isinstance(record["scan_reel"], str) or type(record["scan_frame"]) is not int or
+                type(record["rescanned"]) is not bool or record["scan_frame"] < 0):
+            raise ValueError("Reference record is missing the scan actually used.")
         return record, image
     except (BadZipFile, RuntimeError, NotImplementedError, UnicodeError) as error:
         raise ValueError("Unreadable FrameCadence reference.") from error

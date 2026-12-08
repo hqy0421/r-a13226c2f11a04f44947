@@ -42,10 +42,12 @@ def raster(reel, frame):
 
 
 def render(project, sample):
-    reel = project.reel(sample.reel_id)
+    """Assemble from the scans actually used, which may differ from the original reel."""
     if not sample.fields:
-        return raster(reel, sample.frame)
-    by_parity = {field.parity: raster(reel, field.frame) for field in sample.fields}
+        return raster(project.reel(sample.scan_reel), sample.scan_frame)
+    by_parity = {}
+    for field in sample.fields:
+        by_parity[field.parity] = raster(project.reel(field.scan_reel), field.scan_frame)
     stride = WIDTH * 3
     return b"".join(by_parity["top" if row % 2 == 0 else "bottom"][row*stride:(row+1)*stride]
                     for row in range(HEIGHT))

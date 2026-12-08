@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from framecadence.exchange import decode_project, encode_project, load_project, read_reference
 from framecadence.mapping import Timeline, field_at
 from framecadence.pixels import HEADER, HEIGHT, WIDTH, raster, render
+from framecadence.project import Rescan, validate
 from framecadence.session import Session
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -124,3 +125,72 @@ class ConformTests(unittest.TestCase):
         self.assertEqual(self.session.cursor, 38)
         self.assertIs(self.session.project, self.project)
         self.assertEqual(decode_project(encode_project(self.project)), self.project)
+
+
+class RescanTests(unittest.TestCase):
+    def setUp(self):
+        self.project = load_project(EXAMPLES / "station.json")
+
+    def mapped(self, *rows):
+        return replace(self.project, rescans=tuple(Rescan(*row) for row in rows))
+
+    def test_partial_table_keeps_cut_positions_and_unmatched_frames(self):
+        project = self.mapped(("B", 5, "B", 6), ("B", 6, "C", 3))
+        timeline = Timeline(project)
+        self.assertEqual(timeline.cuts, Timeline(self.project).cuts)
+        self.assertEqual(project.length, self.project.length)
+        unaffected = timeline.sample(20)
+        self.assertEqual((unaffected.frame, unaffected.scan_frame, unaffected.rescanned), (4, 4, False))
+        matched = timeline.sample(21)
+        self.assertEqual((matched.frame, matched.scan_reel, matched.scan_frame, matched.rescanned),
+                         (5, "B", 6, True))
+        cross_reel = timeline.sample(22)
+        self.assertEqual((cross_reel.frame, cross_reel.scan_reel, cross_reel.scan_frame),
+                         (6, "C", 3))
+        self.assertEqual(render(project, matched), raster(project.reel("B"), 6))
+        self.assertNotEqual(render(project, matched), raster(project.reel("B"), 5))
+        self.assertEqual(render(project, cross_reel), raster(project.reel("C"), 3))
+        self.assertEqual(timeline.shot_status("crossing"), (2, 16))
+        self.assertEqual(timeline.shot_status("canopy"), (0, 16))
+
+    def test_repeated_field_rescan_is_resolved_per_field(self):
+        project = self.mapped(("A", 1, "A", 2))
+        sample = Timeline(project).sample(2)
+        self.assertEqual([(field.frame, field.scan_reel, field.scan_frame, field.rescanned)
+                          for field in sample.fields],
+                         [(1, "A", 2, True), (2, "A", 2, False)])
+        self.assertTrue(sample.rescanned)
+        self.assertEqual(render(project, sample), raster(project.reel("A"), 2))
+
+    def test_rescan_survives_save_and_reference_keeps_both_addresses(self):
+        project = self.mapped(("B", 5, "B", 6))
+        session = Session(project)
+        session.seek(21)
+        with TemporaryDirectory() as tmp:
+            saved = Path(tmp) / "project.json"
+            package = Path(tmp) / "frame.zip"
+            session.save(saved)
+            session.export(package)
+            clone = Session(load_project(saved))
+            clone.seek(21)
+            self.assertEqual(clone.project.rescans, project.rescans)
+            self.assertEqual(clone.sample, session.sample)
+            record, image = read_reference(package)
+            self.assertEqual((record["reel"], record["source_frame"]), ("B", 5))
+            self.assertEqual((record["scan_reel"], record["scan_frame"], record["rescanned"]),
+                             ("B", 6, True))
+            self.assertEqual(image, HEADER + render(clone.project, clone.sample))
+
+    def test_ambiguous_or_out_of_range_correspondence_is_rejected(self):
+        for rows in ((("B", 5, "B", 6), ("B", 5, "B", 7)),
+                     (("B", 5, "B", 99),),
+                     (("Z", 1, "B", 1),)):
+            with self.assertRaisesRegex(ValueError, "Rescan|rescan|Unknown reel"):
+                validate(self.mapped(*rows))
+        without = Session(load_project(EXAMPLES / "station.json"))
+        without.write_rescans((Rescan("B", 5, "B", 6),))
+        self.assertEqual(without.sample.scan_frame, without.sample.frame)
+        with self.assertRaises(ValueError):
+            without.write_rescans((Rescan("B", 5, "B", 6), Rescan("B", 5, "B", 7)))
+        self.assertEqual(without.project.rescans, (Rescan("B", 5, "B", 6),))
+

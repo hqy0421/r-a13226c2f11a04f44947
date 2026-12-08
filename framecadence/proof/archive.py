@@ -113,6 +113,13 @@ def verify_frame(archive, raw, number, project, look, limits):
             record.get("program_frame") != number or type(record.get("shot")) is not str or
             type(record.get("source_frame")) is not int):
         raise ValueError("Invalid source reference in colour proof.")
+    # Proofs written before rescan support stored only the original scan.
+    record.setdefault("scan_reel", record.get("reel"))
+    record.setdefault("scan_frame", record["source_frame"])
+    record.setdefault("rescanned", False)
+    if (not isinstance(record.get("reel"), str) or not isinstance(record.get("scan_reel"), str) or
+            type(record.get("scan_frame")) is not int or type(record.get("rescanned")) is not bool):
+        raise ValueError("Invalid source scan in colour proof.")
     before = read_ppm(archive, image_name(number, "before"), raw.get("before_sha256"))
     after = read_ppm(archive, image_name(number, "after"), raw.get("after_sha256"))
     if record.get("image_sha256") != raw["before_sha256"]:

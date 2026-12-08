@@ -22,13 +22,14 @@ def write_range_csv(path, inspector, rows):
     output = StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow([
-        "project", "look", "frame", "shot", "reel", "source_frame", "state",
+        "project", "look", "frame", "shot", "reel", "source_frame", "scan_reel", "scan_frame", "rescanned", "state",
         *(f"{side}_{metric}" for side in ("before", "after") for metric in STAT_FIELDS),
     ])
     for item in rows:
         writer.writerow(csv_text(value) for value in (
             inspector.project.title, inspector.look.label,
-            item["program_frame"], item["shot"], item["reel"], item["source_frame"], item["state"],
+            item["program_frame"], item["shot"], item["reel"], item["source_frame"],
+            item["scan_reel"], item["scan_frame"], item["rescanned"], item["state"],
             *(item[side][metric] for side in ("before", "after") for metric in STAT_FIELDS),
         ))
     _replace_bytes(path, output.getvalue().encode("utf-8-sig"))
@@ -77,8 +78,9 @@ class RangePanel(ttk.Frame):
         self.overview = AuditOverview(tabs, self.inspect_measured, self.notify)
         tabs.add(self.overview, text="By shot")
         headings = (
-            ("frame", "Programme", 90), ("shot", "Shot", 110), ("range", "Luma proof", 90),
-            ("over", "Out of luma range", 125), ("spread", "Colour spread", 115), ("state", "Status", 170),
+            ("frame", "Programme", 78), ("shot", "Shot", 96), ("source", "Source", 130),
+            ("range", "Luma proof", 84), ("over", "Out of luma range", 115),
+            ("spread", "Colour spread", 105), ("state", "Status", 160),
         )
         self.tree = ttk.Treeview(group, columns=tuple(key for key, _, _ in headings),
                                  show="headings", selectmode="browse", height=11)
@@ -168,8 +170,11 @@ class RangePanel(ttk.Frame):
 
     def insert(self, row):
         proof = row["after"]
+        source = f"{row['reel']}/{row['source_frame']}"
+        if row["rescanned"]:
+            source += f" → {row['scan_reel']}/{row['scan_frame']}"
         self.tree.insert("", "end", iid=str(row["program_frame"]), values=(
-            row["program_frame"], row["shot"], f"{proof['luma_min']}–{proof['luma_max']}",
+            row["program_frame"], row["shot"], source, f"{proof['luma_min']}–{proof['luma_max']}",
             proof["under"] + proof["over"], proof["spread"], row["state"],
         ))
 

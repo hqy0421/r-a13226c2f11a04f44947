@@ -76,6 +76,8 @@ class Inspector:
         return {
             "program_frame": sample.output, "shot": sample.shot_id,
             "reel": sample.reel_id, "source_frame": sample.frame,
+            "scan_reel": sample.scan_reel, "scan_frame": sample.scan_frame,
+            "rescanned": sample.rescanned,
             "before": original_stats.summary(), "after": proof_stats.summary(),
             "change": failures(original_stats, proof_stats),
         }

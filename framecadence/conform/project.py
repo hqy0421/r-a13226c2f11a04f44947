@@ -53,11 +53,21 @@ class Shot:
 
 
 @dataclass(frozen=True)
+class Rescan:
+    """A known correspondence from an original scan frame to a replacement scan frame."""
+    old_reel: str
+    old_frame: int
+    new_reel: str
+    new_frame: int
+
+
+@dataclass(frozen=True)
 class Project:
     title: str
     fps: Fraction
     reels: tuple[Reel, ...]
     shots: tuple[Shot, ...]
+    rescans: tuple[Rescan, ...] = ()
 
     @property
     def length(self):
@@ -74,6 +84,19 @@ class Project:
             if shot.id == shot_id:
                 return shot
         raise ValueError(f"Unknown shot: {shot_id}")
+
+    def rescan(self, reel_id, frame):
+        for item in self.rescans:
+            if item.old_reel == reel_id and item.old_frame == frame:
+                return item
+        return None
+
+    def effective(self, reel_id, frame):
+        """Return the reel, film frame and match state actually scanned for an original frame."""
+        item = self.rescan(reel_id, frame)
+        if item is None:
+            return self.reel(reel_id), frame, False
+        return self.reel(item.new_reel), item.new_frame, True
 
 
 def step(project, shot):
@@ -115,6 +138,20 @@ def validate(project):
             raise ValueError(f"{shot.id}: last sample {last} exceeds {reel.units} source {kind}.")
     if project.length > MAX_TIMELINE:
         raise ValueError(f"Keep the cut list within {MAX_TIMELINE} program frames.")
+    seen = set()
+    for item in project.rescans:
+        if not isinstance(item, Rescan):
+            raise ValueError("Rescan correspondences are malformed.")
+        for reel_id, frame in ((item.old_reel, item.old_frame), (item.new_reel, item.new_frame)):
+            if type(reel_id) is not str or type(frame) is not int or frame < 0:
+                raise ValueError("Rescan addresses must be text reel IDs and nonnegative frames.")
+            reel = project.reel(reel_id)
+            if frame >= reel.frames:
+                raise ValueError(f"Rescan frame {frame} exceeds reel {reel_id} ({reel.frames} frames).")
+        key = (item.old_reel, item.old_frame)
+        if key in seen:
+            raise ValueError(f"{item.old_reel} frame {item.old_frame} has more than one rescan correspondence.")
+        seen.add(key)
     return project
 
 

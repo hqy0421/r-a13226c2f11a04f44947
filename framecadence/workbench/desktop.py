@@ -6,7 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from ..media.exchange import read_reference
 from ..media.pixels import ppm, raster, render
-from ..conform.project import Shot, rational
+from ..conform.project import Rescan, Shot, rational
 
 INK = "#172129"
 PAPER = "#edf0ed"
@@ -78,7 +78,7 @@ class Workbench:
         review = ttk.Frame(self.root, padding=(14, 6))
         review.pack(fill="x")
         program = ttk.LabelFrame(review, text="Program frame")
-        source = ttk.LabelFrame(review, text="Source film frame")
+        source = ttk.LabelFrame(review, text="Original scan frame")
         evidence = ttk.LabelFrame(review, text="Scan order and row ownership")
         for frame in (program, source):
             frame.pack(side="left", fill="y", padx=4)
@@ -103,11 +103,12 @@ class Workbench:
         source_nav.pack()
         ttk.Button(source_nav, text="Previous", command=lambda: self.move_source(-1)).pack(side="left")
         ttk.Button(source_nav, text="Next", command=lambda: self.move_source(1)).pack(side="left")
-        self.fields = ttk.Treeview(evidence, columns=("field", "unit", "frame", "rows", "take"),
+        self.fields = ttk.Treeview(evidence, columns=("field", "unit", "dup", "frame", "scan", "rows", "take"),
                                    show="headings", height=3, selectmode="none")
-        for column, label, width in (("field", "Scan", 60), ("unit", "Source tick", 77),
-                                      ("frame", "Film frame", 72), ("rows", "Raster rows", 84),
-                                      ("take", "Occurrence", 90)):
+        for column, label, width in (("field", "Scan", 56), ("unit", "Source tick", 67),
+                                      ("dup", "Orig dup", 54),
+                                      ("frame", "Original film", 76), ("scan", "Used scan", 70),
+                                      ("rows", "Raster rows", 78), ("take", "Occurrence", 80)):
             self.fields.heading(column, text=label)
             self.fields.column(column, width=width, anchor="center", stretch=True)
         self.fields.pack(fill="x")
@@ -132,11 +133,11 @@ class Workbench:
         workspace.pack(fill="both", expand=True)
         cut_list = ttk.LabelFrame(workspace, text="Cut list")
         cut_list.pack(side="left", fill="both", expand=True, padx=4)
-        self.cuts = ttk.Treeview(cut_list, columns=("shot", "reel", "first", "last", "speed"),
+        self.cuts = ttk.Treeview(cut_list, columns=("shot", "reel", "first", "last", "speed", "scan"),
                                  show="headings", height=5, selectmode="browse")
-        for column, label, width in (("shot", "Shot", 105), ("reel", "Reel", 45),
-                                      ("first", "In", 45), ("last", "Out (excl.)", 70),
-                                      ("speed", "Speed", 65)):
+        for column, label, width in (("shot", "Shot", 100), ("reel", "Reel", 42),
+                                      ("first", "In", 42), ("last", "Out (excl.)", 66),
+                                      ("speed", "Speed", 55), ("scan", "Rescan", 80)):
             self.cuts.heading(column, text=label)
             self.cuts.column(column, width=width, anchor="center", stretch=True)
         scrollbar = ttk.Scrollbar(cut_list, orient="vertical", command=self.cuts.yview)
@@ -160,8 +161,10 @@ class Workbench:
         notebooks.pack(side="left", fill="both", expand=True, padx=4)
         shot_tab = ttk.Frame(notebooks, padding=(10, 5))
         reel_tab = ttk.Frame(notebooks, padding=(10, 5))
+        rescan_tab = ttk.Frame(notebooks, padding=(10, 5))
         notebooks.add(shot_tab, text="Shot edit")
         notebooks.add(reel_tab, text="Reel cadence")
+        notebooks.add(rescan_tab, text="Rescan table")
         self.shot_form = {key: tk.StringVar() for key in ("id", "reel", "start", "length", "speed")}
         labels = ("Shot ID", "Source reel", "Source in (native ticks)", "Length (program frames)", "Speed ×")
         for row, (label, value) in enumerate(zip(labels, self.shot_form.values())):
@@ -183,6 +186,16 @@ class Workbench:
         self.reel_button = ttk.Button(reel_tab, text="Apply reel", command=self.apply_reel)
         self.reel_button.grid(row=4, column=1, sticky="e")
 
+        ttk.Label(rescan_tab, text="One line per known match: <old reel> <old frame> -> <new reel> <new frame>.\n"
+                  "Frames without a line keep their original scan.").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+        self.rescan_text = tk.Text(rescan_tab, width=40, height=9, wrap="none", undo=True)
+        self.rescan_text.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        rescan_tab.columnconfigure(1, weight=1)
+        rescan_tab.rowconfigure(1, weight=1)
+        self.apply_rescan_button = ttk.Button(rescan_tab, text="Apply rescan table", command=self.apply_rescan)
+        self.apply_rescan_button.grid(row=2, column=1, sticky="e", pady=4)
+
     def _form_row(self, parent, row, label, variable, key=False):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=2)
         if key:
@@ -200,27 +213,43 @@ class Workbench:
 
     def _show_source(self):
         sample = self.session.sample
-        reel = self.session.project.reel(sample.reel_id)
-        self._set_image("source", self.source_image, raster(reel, self.session.source_frame))
-        self.source_identity.set(f"{reel.id}  ·  Film {self.session.source_frame}  ·  {reel.fps} fps")
+        original = self.session.project.reel(sample.reel_id)
+        reel, frame, matched = self.session.project.effective(original.id, self.session.source_frame)
+        self._set_image("source", self.source_image, raster(reel, frame))
+        tag = "NEW SCAN" if matched else "original scan"
+        self.source_identity.set(f"{reel.id}  ·  Film {frame}  ·  {reel.fps} fps  ·  {tag}")
 
     def refresh(self, sync_editors=False):
         project = self.session.project
         sample = self.session.sample
         self.project_label.set(f"{project.title}{' *' if self.session.dirty else ''}  ·  {project.fps} fps")
         self.go_to.set(str(sample.output))
-        self.identity.set(f"Frame {sample.output}  ·  {sample.shot_id}")
         self._set_image("program", self.program_image, render(project, sample))
         self._show_source()
+        marker = ""
+        if sample.rescanned:
+            used = sample.scan_identity if not sample.fields else "/".join(
+                sorted({field.scan_identity for field in sample.fields}))
+            marker = f"  ·  new scan {used} (original {sample.reel_id}/{sample.frame})"
+        self.identity.set(f"Frame {sample.output}  ·  {sample.shot_id}{marker}")
         children = self.fields.get_children()
         if children:
             self.fields.delete(*children)
         if not sample.fields:
-            self.fields.insert("", "end", values=("Frame", int(sample.cursor), sample.frame, "All", "—"))
+            mapped = self.session.project.rescan(sample.reel_id, sample.frame) is not None
+            used = sample.scan_identity + (" *" if mapped else "")
+            self.fields.insert("", "end", values=("Frame", int(sample.cursor), "—", sample.frame,
+                                                  used, "All", "—"))
         for field in sample.fields:
             rows = "Even" if field.parity == "top" else "Odd"
             take = "Tail fill" if field.synthetic else field.occurrence
-            self.fields.insert("", "end", values=(field.parity, field.unit, field.frame, rows, take))
+            used = field.scan_identity + (" *" if field.rescanned else "")
+            self.fields.insert("", "end", values=(field.parity, field.unit, field.occurrence,
+                                                  field.frame, used, rows, take))
+        self.fields.tag_configure("mapped", foreground="#8a4a12")
+        for item in self.fields.get_children():
+            if any(str(value).endswith(" *") for value in self.fields.item(item, "values")):
+                self.fields.item(item, tags=("mapped",))
         self.source_clock.configure(text=f"Source cursor {sample.cursor} native ticks")
         self.program_clock.configure(text=f"Program {sample.seconds} s  ·  Shot offset {sample.local}")
         self._fill_cuts()
@@ -228,13 +257,17 @@ class Workbench:
         if sync_editors or self.selected_shot != sample.shot_id:
             self.load_shot_form(sample.shot_id)
             self.load_reel_form(sample.reel_id)
+        if sync_editors:
+            self.load_rescan_table()
 
     def _fill_cuts(self):
         timeline = self.session.timeline
         selected = self.session.sample.shot_id
         for index, shot in enumerate(self.session.project.shots):
+            mapped, original = timeline.shot_status(shot.id)
+            label = f"{mapped} new / {original} orig" if mapped else "no match"
             values = (shot.id, shot.reel_id, timeline.boundaries[index],
-                      timeline.boundaries[index + 1], str(shot.speed))
+                      timeline.boundaries[index + 1], str(shot.speed), label)
             if self.cuts.exists(shot.id):
                 self.cuts.item(shot.id, values=values)
             else:
@@ -264,8 +297,11 @@ class Workbench:
             foreground = INK if selected or frame in timeline.cuts else WHITE
             self.strip.create_rectangle(x, 7, x + 76, 96, fill=fill, outline="")
             self.strip.create_text(x + 38, 22, text=f"#{frame}", fill=foreground)
-            self.strip.create_text(x + 38, 48, text=f"{sample.reel_id} / {sample.frame}"[:13], fill=foreground)
-            detail = "/".join(str(item.frame) for item in sample.fields)
+            reel_text = f"{sample.reel_id} / {sample.frame}"
+            if sample.rescanned:
+                reel_text = f"{sample.reel_id}→{sample.scan_reel}/{sample.scan_frame}"
+            self.strip.create_text(x + 38, 48, text=reel_text[:13], fill=foreground)
+            detail = "/".join(f"{item.scan_reel}/{item.scan_frame}" for item in sample.fields)
             self.strip.create_text(x + 38, 71, text=(detail or "Frame")[:13], fill=foreground)
             if frame in timeline.cuts:
                 self.strip.create_text(x + 38, 86, text="CUT", fill=foreground, font=("TkDefaultFont", 8))
@@ -325,6 +361,31 @@ class Workbench:
         self.reel_form["cadence"].set(" ".join(map(str, reel.cadence)))
         self.reel_form["first"].set(reel.first)
 
+    def load_rescan_table(self):
+        rows = self.session.project.rescans
+        self.rescan_text.delete("1.0", "end")
+        self.rescan_text.insert("1.0", "\n".join(
+            f"{item.old_reel} {item.old_frame} -> {item.new_reel} {item.new_frame}" for item in rows))
+
+    def read_rescan_table(self):
+        values = []
+        for number, line in enumerate(self.rescan_text.get("1.0", "end").splitlines(), 1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            arrow = "->" if "->" in text else "→" if "→" in text else None
+            if arrow is None:
+                raise ValueError(f"Rescan line {number}: use '<old reel> <old frame> -> <new reel> <new frame>'.")
+            left, right = (part.split() for part in text.split(arrow, 1))
+            if len(left) != 2 or len(right) != 2:
+                raise ValueError(f"Rescan line {number}: expected two reel/frame pairs.")
+            try:
+                old_frame, new_frame = int(left[1]), int(right[1])
+            except ValueError as error:
+                raise ValueError(f"Rescan line {number}: frame numbers must be whole numbers.") from error
+            values.append(Rescan(left[0], old_frame, right[0], new_frame))
+        return tuple(values)
+
     def _perform(self, action, message):
         try:
             action()
@@ -352,6 +413,12 @@ class Workbench:
             self.session.write_reel(replace(reel, cadence=counts, first=self.reel_form["first"].get()))
             self.refresh(sync_editors=True)
         self._perform(update, "Reel interpretation applied to every use.")
+
+    def apply_rescan(self):
+        def update():
+            self.session.write_rescans(self.read_rescan_table())
+            self.refresh(sync_editors=True)
+        self._perform(update, "Rescan table applied to every matching film frame.")
 
     def apply_roll(self, event=None):
         def update():
@@ -412,5 +479,10 @@ class Workbench:
         label.pack()
         heading = f'{record["shot"]}  ·  Program {record["program_frame"]}  ·  Reel {record["reel"]} / Film {record["source_frame"]}'
         ttk.Label(view, text=heading, padding=8).pack()
+        if record["rescanned"]:
+            scan = f'New scan {record["scan_reel"]} / Film {record["scan_frame"]}  ·  original kept at {record["reel"]} / {record["source_frame"]}'
+            ttk.Label(view, text=scan, padding=4).pack()
+        else:
+            ttk.Label(view, text="Original scan in use", padding=4).pack()
         ttk.Label(view, text="SHA-256  " + record["image_sha256"], padding=8).pack()
         return view

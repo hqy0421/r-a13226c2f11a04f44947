@@ -1,0 +1,99 @@
+{
+  "schema": "framecadence.project/1",
+  "title": "Station light study",
+  "fps": "30000/1001",
+  "reels": [
+    {
+      "id": "A",
+      "label": "Canopy · repeated fields",
+      "fps": "24000/1001",
+      "frames": 42,
+      "palette": "amber",
+      "seed": 3,
+      "cadence": [
+        2,
+        3
+      ],
+      "first": "top"
+    },
+    {
+      "id": "B",
+      "label": "Crossing · 25 fps scan",
+      "fps": "25",
+      "frames": 48,
+      "palette": "lagoon",
+      "seed": 8,
+      "cadence": [],
+      "first": "top"
+    },
+    {
+      "id": "C",
+      "label": "Signal · bottom first",
+      "fps": "24",
+      "frames": 37,
+      "palette": "plum",
+      "seed": 13,
+      "cadence": [
+        3,
+        2
+      ],
+      "first": "bottom"
+    }
+  ],
+  "shots": [
+    {
+      "id": "canopy",
+      "reel_id": "A",
+      "start": "1/2",
+      "length": 20,
+      "speed": "1"
+    },
+    {
+      "id": "crossing",
+      "reel_id": "B",
+      "start": "4",
+      "length": 18,
+      "speed": "5/4"
+    },
+    {
+      "id": "signal",
+      "reel_id": "C",
+      "start": "3/2",
+      "length": 16,
+      "speed": "3/4"
+    },
+    {
+      "id": "canopy-tail",
+      "reel_id": "A",
+      "start": "49",
+      "length": 14,
+      "speed": "1"
+    }
+  ],
+  "rescans": [
+    {
+      "old_reel": "B",
+      "old_frame": 5,
+      "new_reel": "B",
+      "new_frame": 6
+    },
+    {
+      "old_reel": "B",
+      "old_frame": 9,
+      "new_reel": "C",
+      "new_frame": 4
+    },
+    {
+      "old_reel": "C",
+      "old_frame": 4,
+      "new_reel": "C",
+      "new_frame": 5
+    },
+    {
+      "old_reel": "A",
+      "old_frame": 1,
+      "new_reel": "A",
+      "new_frame": 2
+    }
+  ]
+}

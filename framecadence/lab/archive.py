@@ -62,5 +62,7 @@ class ArchiveWindow:
             return f"luma {row['luma_min']}–{row['luma_max']}, excursions {row['under'] + row['over']}"
         self.counts.config(text=f"Assembled {range_text(frame.before)} · Proof {range_text(frame.after)}")
         self.footage.config(text=f"Native film frame {frame.record['source_frame']} · "
-                                 f"inspection limits {self.proof.limits.low}–{self.proof.limits.high}")
+                                 + (f"new scan {frame.record['scan_reel']} film {frame.record['scan_frame']} · "
+                                    if frame.record.get("rescanned") else "")
+                                 + f"inspection limits {self.proof.limits.low}–{self.proof.limits.high}")
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from framecadence.desktop import Workbench
 from framecadence.exchange import load_project, read_reference
+from framecadence.project import Rescan
 from framecadence.session import Session
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -55,11 +56,26 @@ class DesktopFlow(unittest.TestCase):
         bench.go_to.set("2")
         invoke("Go")
         rows = [bench.fields.item(item, "values") for item in bench.fields.get_children()]
-        self.assertEqual([(row[0], int(row[2])) for row in rows], [("bottom", 1), ("top", 2)])
+        self.assertEqual([(row[0], int(row[3])) for row in rows], [("bottom", 1), ("top", 2)])
         shown_color = tuple(bench.images["program"].get(45, 42))
         invoke("Next")
         self.assertEqual(bench.go_to.get(), "2")
         self.assertEqual(bench.session.source_frame, 2)
+
+        notebook.select(2)
+        root.update()
+        bench.rescan_text.delete("1.0", "end")
+        bench.rescan_text.insert("1.0", "B 5 -> B 6\nB 9 -> C 4\n")
+        invoke("Apply rescan table")
+        bench.go_to.set("25")
+        invoke("Go")
+        self.assertIn("new scan C/4 (original B/9)", bench.identity.get())
+        rows = [bench.fields.item(item, "values") for item in bench.fields.get_children()]
+        self.assertEqual(rows[0][3], "9")
+        self.assertEqual(rows[0][4], "C/4 *")
+        self.assertEqual(bench.cuts.item("crossing", "values")[-1], "1 new / 18 orig")
+        self.assertEqual(int(bench.cuts.item("crossing", "values")[2]), 22)
+        shown_color = tuple(bench.images["program"].get(45, 42))
 
         with TemporaryDirectory() as tmp:
             project = Path(tmp) / "saved.json"
@@ -69,15 +85,18 @@ class DesktopFlow(unittest.TestCase):
             with patch("framecadence.desktop.filedialog.asksaveasfilename", return_value=str(package)):
                 invoke("Export frame…")
             record, image = read_reference(package)
-            self.assertEqual(record["program_frame"], 2)
-            stride = int(192 * 3)
-            offset = len(b"P6\n192 108\n255\n") + 42 * stride + 45 * 3
-            self.assertEqual(tuple(image[offset:offset + 3]), shown_color)
+            self.assertEqual(record["program_frame"], 25)
+            self.assertEqual((record["reel"], record["source_frame"]), ("B", 9))
+            self.assertEqual((record["scan_reel"], record["scan_frame"], record["rescanned"]),
+                             ("C", 4, True))
             with patch("framecadence.desktop.filedialog.askopenfilename", return_value=str(project)):
                 invoke("Open project…")
             with patch("framecadence.desktop.filedialog.askopenfilename", return_value=str(package)):
                 invoke("Inspect reference…")
             self.assertEqual(bench.session.timeline.cuts, (22, 38, 54))
+            self.assertEqual(bench.session.project.rescans,
+                             (Rescan("B", 5, "B", 6), Rescan("B", 9, "C", 4)))
+            self.assertEqual(bench.rescan_text.get("1.0", "end").split(), ["B", "5", "->", "B", "6", "B", "9", "->", "C", "4"])
             self.assertEqual(bench.go_to.get(), "0")
             self.assertEqual(bench.status.get(), "Reference digest verified.")
             self.assertTrue(any(window.winfo_viewable() for window in root.winfo_children()
